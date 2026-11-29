@@ -67,7 +67,7 @@ built-in walking motion replays fixed keyframes and falls on bumps as small as
 0.5\,cm,
 so we built an 18-joint MuJoCo model and two walking controllers. A PPO
 policy balances but does not walk yet; an inverted-pendulum MPC walks at up to
-0.13\,m/s and survives 0.5\,cm bumps in 80\% of runs. A teammate's navigation
+0.14\,m/s and survives 1\,cm bumps in every run. A teammate's navigation
 policy already steers around obstacles in simulation; docking comes next.
 \end{abstract}
 
@@ -204,8 +204,8 @@ solution and is re-solved every 20\,ms, applying only the first input.
     Interface & $(v_x, v_y)$ command $\rightarrow$ 18 joint targets, like the
       RL policy; no turning, since the legs have no hip-yaw joint \\
     Model & $z_c = 0.217$\,m; horizon 1.6\,s, 80 steps of 20\,ms \\
-    Steps & 0.4\,s per step, 20\% of it on both feet; at most 6\,cm forward and
-      2\,cm sideways per step \\
+    Steps & 0.4\,s per step, 20\% of it on both feet; feet 8\,cm apart; at
+      most 6\,cm forward and 2\,cm sideways per step \\
     Legs \& feedback & 5-joint IK per leg with flat feet; IMU tilt and gyro
       corrections on ankles and hips \\
     Compute & 0.54\,ms per step, median \\
@@ -691,17 +691,19 @@ We ran the MPC with the same protocol as the built-in walk: 10 runs per
 level, walking at 0.1\,m/s. It only uses what the real robot can measure,
 the command and the IMU.
 \begin{itemize}
-  \item \textbf{Command tracking:} 0.046, 0.086 and 0.134\,m/s for commands
+  \item \textbf{Tuning:} a parameter sweep picked a wider stance, with the
+        feet 8\,cm apart instead of 6.6\,cm, and softer tilt feedback with
+        stronger damping. All results below use these settings.
+  \item \textbf{Command tracking:} 0.045, 0.083 and 0.139\,m/s for commands
         of 0.05, 0.1 and 0.15\,m/s, without a fall. The feet slip a little,
-        so the robot walks 8--14\% slower than commanded. The built-in walk
+        so the robot walks 7--17\% slower than commanded. The built-in walk
         has a single fixed speed of 0.048\,m/s.
-  \item \textbf{Uneven ground:} survives 0.5\,cm bumps in 80\% of runs and
-        1\,cm bumps in 50\%, against 50\% and 0\% for the built-in walk.
-  \item \textbf{Pushes:} survives 10\,N in 80\% and 12\,N in 60\% of runs, but
-        falls every time at 15\,N, where the built-in walk survives 50\%. A
-        push that large needs a recovery step; shifting the landing foot
-        toward the capture point helped against pushes but made the robot
-        trip on bumps, so it is switched off for now.
+  \item \textbf{Uneven ground:} survives 0.5\,cm and 1\,cm bumps in every
+        run, 1.5\,cm in 90\% and 2\,cm in 40\%. The built-in walk survives
+        0.5\,cm bumps in 50\% of runs and 1\,cm bumps in none.
+  \item \textbf{Pushes:} survives 10\,N in every run, 12\,N in 80\% and
+        15\,N in 70\%, against 70\%, 50\% and 50\% for the built-in walk.
+        Both fall every time at 20\,N.
 \end{itemize}
 
 \begin{figure}[H]
@@ -757,8 +759,9 @@ the command and the IMU.
 \begin{itemize}
   \item The RL policy does not walk: its reward pays almost as much for
         standing still as for walking.
-  \item The MPC falls under 15\,N pushes, and the recovery step we tried
-        makes it trip on bumps.
+  \item The MPC still falls under 20\,N pushes and on most 2\,cm bumps. A
+        recovery step that shifts the landing foot helped against pushes but
+        made the robot trip on bumps, so it is switched off.
 \end{itemize}
 
 % ===========================================================================
@@ -816,7 +819,7 @@ archive describes each video.
         0.5\,cm bumps and under a 10\,N push.
   \item \code{2\_rl\_walking\_policy}: the PPO walking policy.
   \item \code{3\_mpc\_walking}: the MPC on flat ground, on 1\,cm bumps and
-        under a 10\,N push.
+        under a 15\,N push.
   \item \code{4\_navigation}: the navigation policy at different stages of
         training, and the A* teacher.
   \item \code{5\_simulation\_model}: joints of the MuJoCo model moved one at

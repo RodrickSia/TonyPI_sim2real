@@ -33,24 +33,22 @@ Writes `mpc_walk.mp4`, `mpc_strip.png`, `mpc_robustness.png` and `mpc_metrics.js
 
 ## Results in simulation (2026-11-29)
 
-Same protocol as `sim/scripts/rigid_gait_test.py` (10 runs per level, 10 s, walking
-at 0.1 m/s from t = 1 s).
+Same protocol as `sim/scripts/rigid_gait_test.py`: 10 runs per level, 10 s, walking
+at 0.1 m/s from t = 1 s. Default settings: feet 8 cm apart, `k_tilt` 0.5,
+`k_rate` 0.15, chosen by a parameter sweep.
 
-| | Stock rigid gait | MPC, open loop | MPC + IMU stabiliser |
-|---|---|---|---|
-| Speed (0.05 / 0.1 / 0.15 m/s command) | fixed 0.048 m/s | 0.029 / 0.076 / 0.119 | 0.046 / 0.086 / 0.134 |
-| Push survival 8 / 10 / 12 / 15 N | 70 / 70 / 50 / 50 % | 100 / 100 / 90 / 0 % | 90 / 80 / 60 / 0 % |
-| Bump survival 0.5 / 1 / 1.5 / 2 cm | 50 / 0 / 10 / 0 % | 100 / 50 / 20 / 0 % | 80 / 50 / 40 / 10 % |
+| | Built-in walk | MPC, tuned defaults |
+|---|---|---|
+| Speed at 0.05 / 0.1 / 0.15 m/s command | fixed 0.048 m/s | 0.045 / 0.083 / 0.139 m/s |
+| Push survival 8 / 10 / 12 / 15 / 20 N | 70 / 70 / 50 / 50 / 0 % | 100 / 100 / 80 / 70 / 0 % |
+| Bump survival 0.5 / 1 / 1.5 / 2 / 3 cm | 50 / 0 / 10 / 0 / 0 % | 100 / 100 / 90 / 40 / 20 % |
 
-- The MPC walks at a commanded speed (the rigid gait has one fixed speed) and is much
-  more robust on uneven ground.
-- Feet slip, so the real speed is 10–40 % below the command.
-- Neither version survives 15 N pushes: ankle/hip corrections cannot absorb that
-  much momentum, the robot needs to step. Capture-point foot placement
-  (`k_step > 0`) helped slightly against 15 N pushes but made the robot trip on
-  bumps, so it is off.
-- The stabiliser improves speed tracking and large bumps but costs some push
-  robustness; its gains are not tuned yet.
+- The first version, with feet 6.6 cm apart and `k_tilt` 1.0, survived 15 N pushes
+  in 0% of runs and 1 cm bumps in 50%; the wider stance and softer, better damped
+  IMU feedback fixed most of that.
+- Feet slip, so the real speed is 7-17 % below the command.
+- Both fall at 20 N. Capture-point foot placement (`k_step > 0`) helped against
+  pushes in early tests but made the robot trip on bumps, so it is off.
 
 ## Not done yet
 

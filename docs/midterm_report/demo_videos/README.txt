@@ -11,7 +11,7 @@ TonyPi self-charging module: midterm demo videos. All videos are from the MuJoCo
 3_mpc_walking
   mpc_walk.mp4             MPC walking on flat ground at a 0.1 m/s command.
   mpc_terrain.mp4          MPC walking over 1 cm random bumps without falling.
-  mpc_push.mp4             MPC taking a 10 N side push at 3 s and walking on.
+  mpc_push.mp4             MPC taking a 15 N side push at 3 s and walking on.
 
 4_navigation
   nav_teacher_astar.mp4        A* teacher reaching the goal through a box cluster in 36 moves.
