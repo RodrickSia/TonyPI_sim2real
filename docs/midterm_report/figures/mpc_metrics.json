@@ -1,0 +1,50 @@
+{
+  "params": {
+    "pelvis_height": 0.245,
+    "t_ss": 0.32,
+    "t_ds": 0.08,
+    "horizon_s": 1.6,
+    "stabilizer": true
+  },
+  "tracking": {
+    "0.05": {
+      "fell": false,
+      "speed_m_s": 0.04596339949636552,
+      "forward_m": 0.41367059546729007
+    },
+    "0.1": {
+      "fell": false,
+      "speed_m_s": 0.08603755483100668,
+      "forward_m": 0.774337993479061
+    },
+    "0.15": {
+      "fell": false,
+      "speed_m_s": 0.134048925531328,
+      "forward_m": 1.2064403297819533
+    }
+  },
+  "nominal": {
+    "fell": false,
+    "fall_time_s": null,
+    "forward_m": 0.774337993479061,
+    "speed_m_s": 0.08603755483100668,
+    "duration_s": 10.000000000000009
+  },
+  "push_survival": {
+    "0N": 1.0,
+    "4N": 1.0,
+    "8N": 0.9,
+    "10N": 0.8,
+    "12N": 0.6,
+    "15N": 0.0,
+    "20N": 0.0
+  },
+  "terrain_survival": {
+    "0cm": 1.0,
+    "0.5cm": 0.8,
+    "1cm": 0.5,
+    "1.5cm": 0.4,
+    "2cm": 0.1,
+    "3cm": 0.1
+  }
+}

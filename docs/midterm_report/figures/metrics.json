@@ -1,0 +1,49 @@
+{
+  "model": "runs_local/ppo_flat_v2/final_model.zip",
+  "vecnormalize_found": true,
+  "robot_mass_kg": 2.3710000000000004,
+  "strip_frame_times_s": [
+    0.0,
+    6.66,
+    13.32,
+    19.98
+  ],
+  "episodes": 10,
+  "survival_rate": 1.0,
+  "mean_episode_steps": 1000.0,
+  "mean_episode_reward": 6294.010139573572,
+  "vx_mae_m_s": 0.20730404287882648,
+  "yaw_rate_mae_rad_s": 0.6870381320137301,
+  "mean_forward_speed_m_s": 0.029483706138741232,
+  "mean_commanded_speed_m_s": 0.21315789473684207,
+  "mean_distance_m": 0.5962257664150995,
+  "per_segment_vx_mean": {
+    "0-5s (cmd vx=0.2, yaw=0.0)": 0.028333604460004408,
+    "5-10s (cmd vx=0.3, yaw=0.0)": 0.04242301158166321,
+    "10-15s (cmd vx=0.15, yaw=0.3)": 0.01354736043026739,
+    "15-20s (cmd vx=0.2, yaw=-0.3)": 0.03618076073527809
+  },
+  "hip_pitch_lr_correlation_2_5s": 0.2788618610121481,
+  "push_survival_rate": {
+    "0N": 1.0,
+    "2N": 1.0,
+    "4N": 1.0,
+    "6N": 1.0,
+    "8N": 0.9,
+    "10N": 0.8
+  },
+  "push_impulse_Ns": {
+    "0N": 0.0,
+    "2N": 0.2,
+    "4N": 0.4,
+    "6N": 0.6000000000000001,
+    "8N": 0.8,
+    "10N": 1.0
+  },
+  "training": {
+    "total_steps": 5013496,
+    "final_mean_reward": 5159.22464778935,
+    "final_mean_length": 893.1064996084573,
+    "episodes": 25553
+  }
+}

@@ -1,0 +1,826 @@
+\documentclass[11pt,a4paper]{article}
+
+% ---------------------------------------------------------------------------
+% Packages
+% ---------------------------------------------------------------------------
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[margin=2.5cm]{geometry}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{array}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage{amsmath, amssymb}
+\usepackage{float}
+\usepackage{caption}
+\usepackage{subcaption}
+\usepackage{tikz}
+\usetikzlibrary{positioning, arrows.meta, fit, calc}
+\usepackage{xurl}  % lets long URLs in footnotes break at any character
+\usepackage[hidelinks]{hyperref}
+\usepackage{attachfile2}  % embeds the demo videos inside the PDF
+
+\graphicspath{{figures/}}
+
+% ---------------------------------------------------------------------------
+% Helpers
+% ---------------------------------------------------------------------------
+% \todo{...}: highlighted placeholder for content the team still has to write
+\newcommand{\todo}[1]{\textcolor{red}{\textbf{[TODO:} #1\textbf{]}}}
+% \placeholderfig{height}{text}: framed box standing in for a missing figure
+\newcommand{\placeholderfig}[2]{%
+  \fbox{\parbox[c][#1][c]{0.85\linewidth}{\centering\textcolor{gray}{#2}}}}
+\newcommand{\code}[1]{\texttt{#1}}
+% \vid{file.mp4}{description}: video embedded in the PDF as an attachment;
+% clicking the name opens it in the system player (Acrobat, Okular, Foxit, ...)
+\newcommand{\vid}[2]{\textattachfile[mimetype=video/mp4,description={#2},ucfilespec={\detokenize{#1}}]%
+  {figures/#1}{\textcolor{blue!70!black}{\texttt{\detokenize{#1}}}}}
+% \pending{KEY}: result not filled in yet (policy evaluation still running)
+\newcommand{\pending}[1]{\textcolor{orange!85!black}{\textbf{[pending]}}}
+
+\setlist{itemsep=2pt, topsep=4pt}
+\emergencystretch=3em  % lets lines with unbreakable \texttt words wrap instead of overflowing
+
+% ---------------------------------------------------------------------------
+\title{\textbf{Self-Charging Module for the TonyPi Humanoid Robot}\\[4pt]
+  \large Midterm Report}
+\author{%
+  \begin{tabular}{l@{\hspace{2em}}l}
+    Do Quoc Duy         & 24520368 \\
+    Nguyen Hoang Nguyen & 24521188 \\
+    Mai Vinh Nguyen     & 24521184 \\
+    Ho Minh Quan        & 24521427
+  \end{tabular}\\[10pt]
+  \normalsize CS532.R11 \textperiodcentered{} Instructor: Nguyen Ngoc Thua}
+\date{\today}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+We want the Hiwonder TonyPi humanoid to recharge itself: from anywhere in a
+known room, walk to its dock, turn around and connect to the charger. The
+built-in walking motion replays fixed keyframes and falls on bumps as small as
+0.5\,cm,
+so we built an 18-joint MuJoCo model and two walking controllers. A PPO
+policy balances but does not walk yet; an inverted-pendulum MPC walks at up to
+0.13\,m/s and survives 0.5\,cm bumps in 80\% of runs. A teammate's navigation
+policy already steers around obstacles in simulation; docking comes next.
+\end{abstract}
+
+\setcounter{tocdepth}{1}
+\tableofcontents
+
+% ===========================================================================
+\section{Project Description and Objectives}
+% ===========================================================================
+
+\subsection{Problem Statement}
+We want the TonyPi to look after its own battery. When it needs charging, it
+should find its way to a charging dock in a room it already knows and connect
+itself, with nobody helping. This breaks down into three problems that build
+on each other:
+\begin{enumerate}
+  \item \textbf{Locomotion}: walking reliably, including over small bumps and
+        when bumped into.
+  \item \textbf{Navigation}: getting from wherever the robot is to the dock
+        without hitting anything on the way.
+  \item \textbf{Docking}: turning around and backing onto the dock so the
+        charging contacts meet.
+\end{enumerate}
+
+The charger is a \textbf{magnetic male--female contact pair}, shown in
+Figure~\ref{fig:dock}. One half sits on the dock, the other on the robot,
+and the charging current flows through them once they touch. We mount the
+robot's half \textbf{on its back, opposite the camera}. Placing it there
+keeps the charging electronics out of the way of the robot's other
+movements. The catch is that the robot cannot see the dock at the
+moment it connects; it has to line up while facing the dock, turn around and
+back in. The magnets help at the very end: once the two halves are close, they
+pull themselves together.
+
+\begin{figure}[H]
+  \centering
+  \begin{subfigure}[b]{0.30\linewidth}
+    \centering
+    \includegraphics[width=\linewidth]{dock_pair.png}
+    \caption{Connector pair with leads.}
+  \end{subfigure}\hspace{8mm}
+  \begin{subfigure}[b]{0.34\linewidth}
+    \centering
+    \includegraphics[width=\linewidth]{dock_closeup.png}
+    \caption{Close-up of one contact.}
+  \end{subfigure}
+  \caption{The magnetic charging connector.}
+  \label{fig:dock}
+\end{figure}
+
+\subsection{System Inputs and Outputs}
+\begin{itemize}
+  \item \textbf{Input:} the robot's starting position, which can be anywhere
+        in the known room. The map and the dock's location are given. On
+        board, the robot senses camera images, the IMU and its own servo
+        positions.
+  \item \textbf{Output:} the joint trajectory $a_{0:T}$ that the real robot
+        carries out from that position until it is connected to the dock.
+        Each action $a_t \in \mathbb{R}^{18}$ holds the target positions of
+        the 18 servos at control step $t$, and $T$ is the step at which the
+        contacts couple. Inside the system, navigation and docking only decide
+        where to go, as a velocity command $(v_x, v_y, \omega_z)$: forward and
+        sideways speed in m/s and turning rate in rad/s, like the sticks on a
+        gamepad. The locomotion controller turns that into joint targets.
+\end{itemize}
+
+\subsection{Expected Final Results}
+By the end of the term, the robot should start from \textbf{any position} in
+the known room, walk to the dock, turn around and \textbf{connect its contact
+to the dock}, entirely on its own. We count a trial as a success when the
+robot gets there without falling or hitting anything, and the magnetic
+connector couples so that charging starts. Our target is an \textbf{80\%
+success rate on the real robot}, measured over trials that start from
+\textbf{randomly sampled positions} in the room.
+
+% ===========================================================================
+\section{Approaches}
+% ===========================================================================
+This section describes the robot, the methods we use for walking,
+navigation and perception, and how the modules fit together.
+
+\subsection{Robot Platform: Hiwonder TonyPi}
+\begin{itemize}
+  \item \textbf{18 joints:} 3 per arm for shoulder pitch, upper-arm roll and
+        elbow; 5 per leg for hip roll, hip pitch, knee, ankle pitch and ankle
+        roll; 2 in the head for neck yaw and head pitch.
+  \item \textbf{Bus servos} report position as a 0--1000 pulse over
+        $240^\circ$, about $0.24^\circ$ per pulse, according to the Hiwonder
+        SDK.
+  \item An onboard 6-axis IMU and a gamepad interface.
+  \item \textbf{Built-in action groups:} Hiwonder's factory motion files in
+        \code{.d6a} format, each a sequence of keyframes with all 18 servo
+        positions and a duration, for example \code{go\_forward},
+        \code{turn\_left} and \code{left\_move\_fast}. The robot moves by
+        replaying them.
+\end{itemize}
+
+\subsection{Simulation and Reinforcement Learning}
+\textbf{MuJoCo} is a rigid-body physics engine with fast, stable contacts,
+widely used for legged-robot RL. In \textbf{RL}, a policy
+$\pi_\theta(a_t \mid o_t)$ learns by trial and error to maximize the
+discounted return $\mathbb{E}\big[\sum_t \gamma^t r_t\big]$; here $o_t$ is
+the robot's sensor readings, $a_t$ the joint targets, and $r_t$ encodes good
+walking.
+
+\textbf{Proximal Policy Optimization}, or PPO, is an on-policy actor--critic
+method. It estimates advantages $\hat{A}_t$ with GAE and limits each update
+with a clipped objective:
+\begin{equation}
+  L^{\text{CLIP}}(\theta) = \mathbb{E}_t\Big[\min\big(\rho_t\hat{A}_t,\;
+  \operatorname{clip}(\rho_t, 1-\epsilon, 1+\epsilon)\hat{A}_t\big)\Big],
+  \qquad \rho_t = \frac{\pi_\theta(a_t \mid o_t)}{\pi_{\theta_\text{old}}(a_t \mid o_t)}.
+\end{equation}
+
+\subsection{Model Predictive Control}
+The servos only accept position targets, so instead of controlling torques
+the MPC plans the centre of mass with the \textbf{Linear Inverted Pendulum
+Model}, and leg inverse kinematics turns the plan into joint targets. Per
+horizontal axis, with centre-of-mass height $z_c$ and jerk $u$ as input, it
+keeps the zero-moment point $p$ on the stance foot $p^{\text{ref}}$:
+\begin{equation}
+  \mathbf{x}_{k+1} = A\mathbf{x}_k + Bu_k,\quad
+  p_k = c_k - \tfrac{z_c}{g}\ddot c_k,\qquad
+  \min_{u} \sum_{k=1}^{N} \big(p_k - p^{\text{ref}}_k\big)^2 + r\,u_{k-1}^2 ,
+\end{equation}
+with $\mathbf{x} = [c, \dot c, \ddot c]^\top$. The problem has a closed-form
+solution and is re-solved every 20\,ms, applying only the first input.
+
+\begin{table}[H]
+  \centering
+  \small
+  \begin{tabularx}{\linewidth}{@{}lX@{}}
+    \toprule
+    Interface & $(v_x, v_y)$ command $\rightarrow$ 18 joint targets, like the
+      RL policy; no turning, since the legs have no hip-yaw joint \\
+    Model & $z_c = 0.217$\,m; horizon 1.6\,s, 80 steps of 20\,ms \\
+    Steps & 0.4\,s per step, 20\% of it on both feet; at most 6\,cm forward and
+      2\,cm sideways per step \\
+    Legs \& feedback & 5-joint IK per leg with flat feet; IMU tilt and gyro
+      corrections on ankles and hips \\
+    Compute & 0.54\,ms per step, median \\
+    \bottomrule
+  \end{tabularx}
+  \caption{MPC as implemented in \code{control/mpc}.}
+  \label{tab:mpc}
+\end{table}
+
+\subsection{Perception, Planning and Imitation Learning}
+\begin{itemize}
+  \item \textbf{Seeing obstacles.} We use YOLO26n, a small segmentation model
+        trained on the ADE20K dataset, which labels every pixel in the image
+        as floor, wall, table, chair and so on. Anything that is not floor is
+        marked as an obstacle. We chose segmentation over an object detector
+        because a detector draws boxes around whole objects and can miss thin
+        things like chair legs or a plain wall.
+  \item \textbf{Finding a path.} A* finds the shortest path to the goal on a
+        grid map, and Dijkstra's algorithm, run backwards from the goal, tells
+        us how far every cell is from the goal when walking around obstacles.
+        Both need the full map, which the robot does not have, so we only use
+        them during training as a \emph{teacher}.
+  \item \textbf{Learning from a teacher.} In behaviour cloning, a policy
+        simply learns to copy the teacher's actions. On its own, the policy
+        drifts into situations the teacher never showed it, so DAgger asks the
+        teacher what it would do in the states the policy actually reaches and
+        trains on those too. We combine both with PPO and gradually remove
+        the teacher, so the final policy works on its own, as described in
+        Section~\ref{sec:nav}.
+\end{itemize}
+
+\subsection{System Architecture}
+Figure~\ref{fig:arch} shows how data flows through the modules while the
+robot runs, from top to bottom; Table~\ref{tab:arch} lists each module's
+inputs and outputs.
+\begin{enumerate}
+  \item \textbf{Perception} takes the camera image and marks every pixel
+        that is not floor, giving a $64\times64$ obstacle mask.
+  \item \textbf{Navigation} takes that mask, the direction and distance to
+        the goal, the range sensors and the IMU, and outputs a velocity
+        command $(v_x, v_y, \omega_z)$ that steers the robot around obstacles
+        toward the dock.
+  \item Once the robot is \textbf{in front of the dock}, control passes to
+        the \textbf{docking controller}. Using the dock's position and angle
+        relative to the robot, it outputs velocity commands that line the robot up,
+        turn it around and back it onto the contact.
+  \item Whichever of the two is active, its velocity command goes to
+        \textbf{locomotion}, which uses the IMU and servo angles to compute
+        the 18 joint targets $a_t$ every 20\,ms.
+  \item The \textbf{servos} move to these targets; the robot walks, and the
+        loop repeats until the contacts couple.
+\end{enumerate}
+
+\begin{figure}[H]
+  \centering
+  \begin{tikzpicture}[
+      font=\small,
+      mod/.style={draw, rounded corners=2pt, align=center, minimum height=10mm,
+                  text width=34mm, fill=blue!8},
+      arr/.style={-{Stealth[length=2mm]}, thick},
+      io/.style={font=\footnotesize, align=center}]
+    \node[mod]  (per)  at (0,0)      {Perception:\\segmentation};
+    \node[mod]  (nav)  at (0,-2.3)   {Navigation policy};
+    \node[mod]  (dock) at (6.5,-2.3) {Docking controller};
+    \node[mod, text width=86mm] (loco) at (3.25,-4.8)
+          {Locomotion controller: RL policy or MPC};
+    \node[draw, rounded corners=2pt, minimum height=10mm, text width=34mm,
+          align=center] (servo) at (3.25,-6.8) {18 servos};
+    % external inputs
+    \draw[arr] (-4.25,0) -- node[io, above] {camera image} (per);
+    \draw[arr] (-4.25,-2.3) -- node[io, above] {goal direction,\\range sensors, IMU} (nav);
+    \draw[arr] (10.6,-2.3) -- node[io, above] {dock position\\and angle} (dock);
+    \draw[arr] (-4.25,-4.8) -- node[io, above] {IMU,\\servo angles} (loco);
+    % chain
+    \draw[arr] (per) -- node[io, right] {$64\times64$ obstacle mask} (nav);
+    \draw[arr] (nav) -- node[io, above] {in front of dock} (dock);
+    \draw[arr] (nav) -- node[io, right] {$v_x, v_y, \omega_z$} (nav |- loco.north);
+    \draw[arr] (dock) -- node[io, right] {$v_x, v_y, \omega_z$} (dock |- loco.north);
+    \draw[arr] (loco) -- node[io, right] {$a_t \in \mathbb{R}^{18}$ at 50\,Hz} (servo);
+    \draw[arr] (servo) -- node[io, right] {robot moves; contact couples} ++(0,-1.3);
+  \end{tikzpicture}
+  \caption{How data flows between the modules while the robot runs, read from top to bottom.}
+  \label{fig:arch}
+\end{figure}
+
+\begin{table}[H]
+  \centering
+  \small
+  \begin{tabularx}{\linewidth}{@{}l>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X@{}}
+    \toprule
+    \textbf{Module} & \textbf{Input} & \textbf{Output} \\
+    \midrule
+    Perception & camera image, $640\times480$ & $64\times64$ obstacle mask \\
+    Navigation policy & obstacle mask; distance and direction to the goal;
+      distance to the nearest obstacle ahead from the ToF and sonar; IMU;
+      previous action
+      & velocity command until the robot is in front of the dock; today one
+        of 7 built-in action groups \\
+    Docking controller & the dock's position and angle relative to the
+      robot, from the known map, odometry and the IMU
+      & velocity command to align, turn $180^\circ$ and back in, until the
+        contact couples \\
+    Locomotion controller & velocity command; IMU; servo angles
+      & joint targets $a_t \in \mathbb{R}^{18}$ at 50\,Hz \\
+    Servos & $a_t$ as pulses & joint motion \\
+    \bottomrule
+  \end{tabularx}
+  \caption{Inputs and outputs of each module.}
+  \label{tab:arch}
+\end{table}
+
+% ===========================================================================
+\section{Progress}
+% ===========================================================================
+This section covers what we built so far for each of the three problems.
+The simulation, walking controllers and MPC are in
+\url{https://github.com/RodrickSia/TonyPI_sim2real}, and the navigation
+policy is in \url{https://github.com/bimcaucau/tonypirl_modification}.
+
+\subsection{Locomotion}
+
+\paragraph{Motivation: the built-in walk.} Out of the box, the robot walks
+by replaying a fixed sequence of servo frames from its \code{.d6a} action
+groups, with no feedback. We replayed Hiwonder's own walking clips\footnote{\code{stand},
+\code{go\_forward\_start}, $8\times$\code{go\_forward} of 0.75\,s each and
+\code{go\_forward\_end}, from the \code{ActionGroups/} folder of
+\url{https://github.com/Hiwonder/TonyPi}. The servo-to-joint calibration comes
+from \code{servo\_map.py} in pab47/TonyPi, which was checked on the real
+robot.} open loop in our simulator. On flat ground it walks 0.45\,m in
+9.3\,s without falling, as Figure~\ref{fig:rigid} shows. We then added
+disturbances, 10 runs per level:
+\begin{itemize}
+  \item \textbf{Lateral push} on the pelvis for 0.1\,s at a random point
+        in the step cycle: survives up to 4\,N, falls in 30\% of runs at 8--10\,N, 50\%
+        at 12--15\,N and every run at 20\,N.
+  \item \textbf{Uneven ground}: a patch of 6\,cm tiles with random heights.
+        Bumps of only \textbf{0.5\,cm} cause falls in half the runs, and
+        1\,cm or more in nearly all.
+\end{itemize}
+The frames assume a flat floor and an undisturbed body; nothing corrects the
+error once the body deviates, so small ground changes topple it.
+
+\begin{figure}[H]
+  \centering
+  \begin{subfigure}{\linewidth}
+    \centering
+    \includegraphics[width=0.56\linewidth]{rigid_strip.png}
+    \caption{Flat ground: walks. Video: \code{rigid\_walk.mp4}.}
+  \end{subfigure}
+  \begin{subfigure}{\linewidth}
+    \centering
+    \includegraphics[width=0.56\linewidth]{rigid_terrain_fail_strip.png}
+    \caption{0.5\,cm bumps: falls at 5.8\,s. Video: \code{rigid\_terrain\_fail.mp4}.}
+  \end{subfigure}
+  \begin{subfigure}{\linewidth}
+    \centering
+    \includegraphics[width=0.56\linewidth]{rigid_push_fail_strip.png}
+    \caption{10\,N lateral push: falls at 4.1\,s. Video: \code{rigid\_push\_fail.mp4}.}
+  \end{subfigure}
+  \caption{Built-in walking clips replayed open loop in MuJoCo.}
+  \label{fig:rigid}
+\end{figure}
+
+\paragraph{Approach.} We build two walking controllers and compare them to
+pick one: a \textbf{reinforcement learning policy} trained with PPO, and a
+\textbf{model predictive controller}. Both use the same MuJoCo model of the
+robot, described next, and both turn a velocity command into the 18 joint
+targets.
+
+\subsubsection{Simulation Model}
+\begin{enumerate}
+  \item \textbf{Kinematics from a Blender model.} No official URDF exists, so
+        we derived one from the rigged Blender model of TonyPi used in the
+        Wired White Blender stability study\footnote{W.~Javaid, ``Stability
+        Analysis of the TonyPi Humanoid Robot Using Blender Simulation'',
+        Wired White,
+        \url{https://wiredwhite.com/stability-analysis-of-the-tonypi-humanoid-robot-using-blender-simulation/}.}.
+        Link lengths come from the rig's bone offsets. A wiggle test on the
+        real robot confirmed each joint axis and caught one error: upper-arm
+        roll lifts the arm sideways rather than twisting it, which we fixed.
+        The URDF is then converted to MuJoCo's MJCF format.
+  \item \textbf{Dynamics.} We added 18 position actuators with the real joint
+        limits, default joint damping, armature and friction, and a torso
+        IMU. The arms touch the torso at rest, so collisions between them are
+        disabled to keep them from fighting the actuators.
+  \item \textbf{Geometry.} 19 visual meshes come from the Blender model.
+        Contacts use 21 simple shapes, cylinders, boxes and spheres, which
+        keeps the simulation fast and stable.
+\end{enumerate}
+
+\begin{table}[H]
+  \centering
+  \begin{tabular}{@{}ll@{}}
+    \toprule
+    Bodies / joints               & 22 / 19: 18 hinges and 1 free base \\
+    Actuators                     & 18 position servos, $k_p = 10$, $k_v = 0.5$ \\
+    Sensors                       & accelerometer and gyroscope \\
+    Mass: model / real robot      & 2.37\,kg / 1.8\,kg\footnotemark \\
+    Timestep                      & 2\,ms, semi-implicit Euler \\
+    Simulation speed              & $\approx$ 35{,}700 physics steps/s per CPU core \\
+    \bottomrule
+  \end{tabular}
+  \caption{MuJoCo model of TonyPi.}
+  \label{tab:model}
+\end{table}
+\footnotetext{Weight about 1800\,g, size $373 \times 186 \times 106$\,mm,
+from \url{https://openelab.io/products/tonypi-pi5} and
+\url{https://www.robotshop.com/products/hiwonder-tonypi-pro-hiwonder-humanoid-robot-professional-development-kit-powered-by-raspberry-pi-raspberry-pi-4b-8gb-included}.}
+
+The real robot weighs 1.8\,kg; the model's link masses, 2.37\,kg in total,
+come from the Blender model. This gap does not affect either controller much:
+the inverted-pendulum dynamics behind the MPC, $\ddot{c} = \tfrac{g}{z_c}(c -
+p)$, do not depend on mass, and the position-controlled servos track joint
+targets largely independent of the load. For RL, body mass will be randomized
+during training so the policy does not rely on the exact value.
+
+\begin{figure}[H]
+  \centering
+  \begin{subfigure}[b]{0.24\linewidth}
+    \includegraphics[width=\linewidth, trim=180 80 180 0, clip]{sim_front.png}
+    \caption{Front}
+  \end{subfigure}\hfill
+  \begin{subfigure}[b]{0.24\linewidth}
+    \includegraphics[width=\linewidth, trim=180 80 180 0, clip]{sim_side.png}
+    \caption{Side}
+  \end{subfigure}\hfill
+  \begin{subfigure}[b]{0.24\linewidth}
+    \includegraphics[width=\linewidth, trim=180 80 180 0, clip]{sim_iso.png}
+    \caption{Three-quarter}
+  \end{subfigure}\hfill
+  \begin{subfigure}[b]{0.24\linewidth}
+    \includegraphics[width=\linewidth, trim=180 80 180 0, clip]{sim_collision.png}
+    \caption{Collision shapes}
+  \end{subfigure}
+  \caption{TonyPi in MuJoCo, standing in the \code{home} pose.}
+  \label{fig:sim}
+\end{figure}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.75\linewidth]{joint_sweep_strip.png}
+  \caption{Joints moved one at a time in simulation: head, shoulder pitch, hip pitch and knee.}
+  \label{fig:sweep}
+\end{figure}
+
+\subsubsection{Environment Design}
+Both controllers run in the same MuJoCo environment:
+\begin{itemize}
+  \item \textbf{Timing:} 50\,Hz control, 10 physics steps of 2\,ms each.
+  \item \textbf{Interface:} a velocity command $(v_x, v_y, \omega_z)$ goes in
+        and 18 joint position targets come out, so the two controllers can
+        replace each other.
+  \item \textbf{Fall check:} the robot has fallen when the pelvis height
+        leaves $[0.15, 0.35]$\,m or the body tilts more than $0.75$\,rad,
+        which is $43^\circ$.
+  \item \textbf{Disturbances for testing:} lateral pushes on the pelvis for
+        0.1\,s, and patches of 6\,cm tiles with random heights up to 3\,cm,
+        the same tests used on the built-in walk.
+\end{itemize}
+
+\paragraph{RL policy.} The policy learns in this environment through PPO:
+\begin{itemize}
+  \item \textbf{Observation:} 45 values, only signals the real robot
+        measures:
+        \begin{equation}
+          o_t = \big[\, q_{1:18},\; \dot{q}_{1:18},\; a_{xyz},\; \omega_{xyz},\;
+                c \,\big], \qquad c = (v_x^{\text{cmd}}, v_y^{\text{cmd}},
+                \omega_z^{\text{cmd}}),
+        \end{equation}
+        that is, servo angles, their finite-difference velocities, IMU
+        readings, and the velocity command in the robot frame.
+  \item \textbf{Action:} a position target per servo.
+  \item \textbf{Episodes and commands:} up to 1000 steps, or 20\,s. The
+        command is drawn at random on reset and every 4\,s, with
+        $v_x \in [0.1, 0.3]$\,m/s, $v_y = 0$ and
+        $\omega_z \in [-0.3, 0.3]$\,rad/s.
+  \item \textbf{Reward:}
+        \begin{equation}
+        \begin{aligned}
+          r_t ={}& 4.0\, e^{-16 (v_x - v_x^{\text{cmd}})^2}
+                + 0.5\, e^{-16 (v_y - v_y^{\text{cmd}})^2}
+                + 0.5\, e^{-4 (\omega_z - \omega_z^{\text{cmd}})^2} \\
+               &+ r_{\text{activity}} + r_{\text{alternation}}
+                + r_{\text{upright}} + r_{\text{height}} + r_{\text{alive}} \\
+               &- c_{\text{ang}} - c_{\text{ctrl}} - c_{\text{rate}}
+                - c_{\text{posture}} - c_{\text{limit}}.
+        \end{aligned}
+        \end{equation}
+        Velocity tracking dominates. Shaping terms reward leg activity,
+        alternating hips so the robot strides instead of hopping, an upright
+        torso and a 0.275\,m pelvis height. Penalties cover body rocking,
+        effort, jerky actions, arm and head posture, and joint limits.
+  \item \textbf{Termination:} the episode ends when the fall check fires.
+\end{itemize}
+
+\paragraph{MPC.} The MPC needs no reward or training; it computes its
+output from a model every control step. We implemented the controller of
+Table~\ref{tab:mpc} in \code{control/mpc}. Every 20\,ms it runs four steps:
+\begin{enumerate}
+  \item \textbf{Footstep planning.} From the velocity command, a scheduler
+        places the next footsteps, times each step and sets the reference
+        for the zero-moment point: the centre of the foot on the ground,
+        sliding to the next foot while both feet are down.
+  \item \textbf{Centre-of-mass plan.} The inverted-pendulum MPC plans the
+        centre of mass 1.6\,s ahead and moves it one 20\,ms step along that
+        plan.
+  \item \textbf{Leg inverse kinematics.} Given where the pelvis and both feet
+        should be, a damped least-squares solver on the MuJoCo model finds
+        the 5 joint angles of each leg that place the foot and keep the sole
+        flat. The swing foot follows a smooth arc that lifts it 1.8\,cm.
+  \item \textbf{Balance feedback.} The body tilt and tilt rate measured by
+        the IMU are added to the ankle and hip-roll targets, which pushes the
+        robot back toward upright after a disturbance.
+\end{enumerate}
+Like the RL policy, it uses only signals the real robot has: the command and
+the IMU, never the simulator's true state. Its step timing, step limits and
+feedback gains are tuned by hand in this environment; Section~\ref{sec:mpcres}
+reports the results.
+
+\subsection{Navigation and Obstacle Avoidance}
+\label{sec:nav}
+\paragraph{Execution.} The navigation policy picks one move at a time.
+Each move is one of the robot's built-in action groups, the same fixed frames as in the locomotion section. In simulation the
+joints stay at the standing pose and the pelvis is moved by the clip's nominal
+step, so training is fast and does not depend on walking.
+
+\begin{table}[H]
+  \centering
+  \begin{tabular}{@{}lll@{}}
+    \toprule
+    \textbf{Id} & \textbf{Clip} & \textbf{Step in simulation} \\
+    \midrule
+    0 & \code{stand} & none \\
+    1 / 2 & \code{go\_forward} / \code{back\_fast} & $+8$ / $-6$\,cm \\
+    3 / 4 & \code{left\_move\_fast} / \code{right\_move\_fast} & $\pm 5$\,cm sideways \\
+    5 / 6 & \code{turn\_left} / \code{turn\_right} & $\pm 20^\circ$ \\
+    \bottomrule
+  \end{tabular}
+  \caption{Navigation action space: 7 discrete moves.}
+\end{table}
+
+\paragraph{Observation.} Only sensors the robot already has:
+\begin{itemize}
+  \item \textbf{18-value vector:} distance to the goal and the angle
+        between the robot's front and the goal, as $\sin$ and $\cos$, the VL53L0X ToF range, the sonar range,
+        gravity direction and gyro from the IMU, and the previous action.
+  \item \textbf{64$\times$64 occupancy mask} from the head camera. In
+        training it is computed exactly by projecting the obstacles through
+        the camera model.
+\end{itemize}
+Policy network: a small CNN on the mask and an MLP on the vector, merged into
+$[256, 256]$ actor and critic heads.
+
+\paragraph{Reward.}
+\begin{itemize}
+  \item $5\times$ the progress along the A* path to the goal, clipped to
+        $\pm 0.15$ per move.
+  \item $+100$ for arriving within 0.20\,m of the goal.
+  \item $-0.25$ per move, $-3$ per collision, and $-1$ for moving forward
+        when the ToF reads under 0.35\,m.
+  \item Small penalties for reversing and for oscillating.
+\end{itemize}
+An episode ends on arrival, after 160 moves, or after 8 collisions in a row.
+
+\paragraph{Training layouts.} Each episode draws one of four obstacle
+layouts on a 4$\times$4\,m arena: scattered boxes 40\% of the time, a wall
+across the line of sight 30\%, a U-shaped trap around the robot 15\%, or a
+gate 15\%. Gaps are either clearly passable or closed, never ``looks open but
+is not'', and every layout is checked to be solvable.
+
+\paragraph{Teacher-guided PPO.} Plain PPO got stuck pushing into obstacles,
+because straight-line progress punishes detours. We add a privileged
+\textbf{teacher}: A* and Dijkstra on a 5\,cm grid with obstacles inflated by
+the robot's 0.18\,m radius, and a chooser that picks the move best following
+the A* path. The teacher guides training in three ways, all faded to
+\textbf{exactly zero}:
+\begin{enumerate}
+  \item \textbf{Behaviour-cloning warm-up:} the policy first copies the
+        teacher.
+  \item \textbf{Mixed rollouts:} with probability 0.3 the teacher's action is
+        executed instead of the policy's, faded to 0 by 8\,M steps.
+  \item \textbf{DAgger loss:} a cross-entropy term with weight 0.15 pulls the
+        policy toward the teacher's action on visited states, faded to 0 by
+        10\,M steps.
+\end{enumerate}
+The final policy sees only the camera mask and the 18-value vector; it needs
+no map, A* or teacher.
+
+\paragraph{Stabilization.} At 0.9\,M steps the first run diverged to NaN:
+teacher-executed actions had tiny policy probability, so PPO's importance
+ratio exploded. We fixed this by clamping the ratio and the
+behaviour-cloning loss, stopping an update early when the KL divergence
+exceeds 0.03, and skipping updates that produce non-finite values.
+
+\subsection{Docking}
+Docking has not been started yet. Section~\ref{sec:plan} briefly outlines
+the planned approach.
+
+% ===========================================================================
+\section{Experimental Results}
+% ===========================================================================
+All results in this section come from simulation. The two walking
+controllers are tested with the same pushes and bumps as the built-in walk,
+and the navigation policy is tested on obstacle layouts.
+
+\subsection{RL Walking Policy}
+\label{sec:walkres}
+We trained the policy for 5.0\,M steps on a Ryzen 7 8745HS CPU with 8
+parallel environments. Training ran at about 2{,}180 steps/s and took
+38 minutes.
+
+\begin{table}[H]
+  \centering
+  \begin{tabular}{@{}ll@{}}
+    \toprule
+    Steps / parallel envs           & 5{,}000{,}000 / 8 \\
+    n\_steps / batch / epochs       & 2048 / 4096 / 10 \\
+    Learning rate                   & $3\times10^{-4}$ \\
+    $\gamma$ / GAE $\lambda$ / clip $\epsilon$ & 0.99 / 0.95 / 0.2 \\
+    Networks                        & MLP [512, 512], VecNormalize \\
+    \bottomrule
+  \end{tabular}
+  \caption{PPO settings, taken from \code{configs/ppo\_flat.yaml}.}
+  \label{tab:ppo}
+\end{table}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.5\linewidth, trim=0 0 0 25, clip]{training_curves.png}
+  \caption{Training progress: total reward per episode on the left and how many steps the robot stayed up on the right. Light lines are single episodes; the dark line is the average of recent episodes.}
+  \label{fig:train}
+\end{figure}
+
+Reward and episode length rise steadily; after about 3.5\,M steps the robot
+survives most 20\,s episodes.
+
+\paragraph{Evaluation.} We ran 10 deterministic episodes. Each used a
+different seed, and so different sensor noise, but the same command
+schedule: $v_x = 0.20$\,m/s for 0--5\,s, $0.30$ for 5--10\,s, $0.15$ while
+turning at $+0.3$\,rad/s for 10--15\,s, and $0.20$ while turning at
+$-0.3$\,rad/s for 15--20\,s. The errors below leave out the first second.
+
+\begin{table}[H]
+  \centering
+  \begin{tabular}{@{}lr@{}}
+    \toprule
+    Episodes without a fall & 10 / 10 \\
+    Mean episode length, max 1000 & 1000 \\
+    Mean forward speed, commanded 0.21\,m/s & 0.03\,m/s \\
+    Forward-speed MAE & 0.21\,m/s \\
+    Yaw-rate MAE & 0.69\,rad/s \\
+    Mean distance per episode & 0.60\,m \\
+    \bottomrule
+  \end{tabular}
+  \caption{How well the walking policy follows the command, over 10 evaluation episodes.}
+  \label{tab:eval}
+\end{table}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.5\linewidth]{velocity_tracking.png}
+  \caption{One evaluation episode: forward speed on top, turning rate below. The dashed line is the command, the dark line is the measured value averaged over 0.5\,s, and the light line is the raw measurement.}
+  \label{fig:tracking}
+\end{figure}
+
+\paragraph{The policy does not walk.} It keeps its balance in all 10
+episodes but stays almost in place, at 0.03\,m/s against a 0.21\,m/s command,
+as Figures~\ref{fig:tracking} and~\ref{fig:strip} show. The reason is the
+reward: standing still still earns about half of the speed-tracking reward,
+plus the rewards for staying upright, so balancing in place pays almost as
+well as walking and is much easier to learn.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.8\linewidth]{policy_strip_crop.png}
+  \caption{The trained walking policy at 0, 6.7, 13.3 and 20\,s of an evaluation episode. Video: \code{policy\_rollout.mp4}.}
+  \label{fig:strip}
+\end{figure}
+
+\subsection{MPC Walking Controller}
+\label{sec:mpcres}
+We ran the MPC with the same protocol as the built-in walk: 10 runs per
+level, walking at 0.1\,m/s. It only uses what the real robot can measure,
+the command and the IMU.
+\begin{itemize}
+  \item \textbf{Command tracking:} 0.046, 0.086 and 0.134\,m/s for commands
+        of 0.05, 0.1 and 0.15\,m/s, without a fall. The feet slip a little,
+        so the robot walks 8--14\% slower than commanded. The built-in walk
+        has a single fixed speed of 0.048\,m/s.
+  \item \textbf{Uneven ground:} survives 0.5\,cm bumps in 80\% of runs and
+        1\,cm bumps in 50\%, against 50\% and 0\% for the built-in walk.
+  \item \textbf{Pushes:} survives 10\,N in 80\% and 12\,N in 60\% of runs, but
+        falls every time at 15\,N, where the built-in walk survives 50\%. A
+        push that large needs a recovery step; shifting the landing foot
+        toward the capture point helped against pushes but made the robot
+        trip on bumps, so it is switched off for now.
+\end{itemize}
+
+\begin{figure}[H]
+  \centering
+  \begin{subfigure}[b]{0.44\linewidth}
+    \centering
+    \includegraphics[width=\linewidth]{mpc_terrain_strip.png}
+    \caption{1\,cm bumps, no fall. Video: \code{mpc\_terrain.mp4}.}
+  \end{subfigure}\hfill
+  \begin{subfigure}[b]{0.54\linewidth}
+    \centering
+    \includegraphics[width=\linewidth]{mpc_robustness.png}
+    \caption{Percentage of 10 runs without a fall, for each push strength on the left and each bump height on the right.}
+  \end{subfigure}
+  \caption{MPC walking in MuJoCo.}
+  \label{fig:mpc}
+\end{figure}
+
+\subsection{Navigation}
+\begin{table}[H]
+  \centering
+  \small
+  \begin{tabular}{@{}llll@{}}
+    \toprule
+    \textbf{Policy} & \textbf{Steps} & \textbf{Layout} & \textbf{Result} \\
+    \midrule
+    A* teacher       & --      & random / wall / U-trap & 20/20, 20/20, 18/20 arrivals \\
+    First run        & 3.2\,M  & box cluster  & stuck after 240 moves; teacher: 36 \\
+    Guided PPO       & 0.9\,M  & mixed        & return $\approx$ 99 of 100, $\approx$ 41 moves \\
+    Guided PPO       & 4.3\,M  & open / box cluster & arrives in 19 / collides at move 20 \\
+    Final, no teacher & 10\,M  & wall / U-trap / scatter & arrives in 41 / 39 / 52 moves \\
+    \bottomrule
+  \end{tabular}
+  \caption{Navigation results in simulation, from the navigation training
+  logs. Figure~\ref{fig:nav} shows the 3.2\,M, teacher, 4.3\,M and final
+  runs.}
+\end{table}
+
+\begin{figure}[H]
+  \centering
+  \newcommand{\navp}[2]{\begin{subfigure}{0.32\linewidth}\includegraphics[width=\linewidth]{nav_panel_#1.png}\caption{#2}\end{subfigure}}
+  \navp{a}{3.2\,M steps: stuck after 240 moves}\hfill
+  \navp{b}{A* teacher: arrives in 36}\hfill
+  \navp{c}{4.3\,M, open: arrives in 19}\\[2pt]
+  \navp{d}{4.3\,M, cluster: collides}\hfill
+  \navp{e}{final, wall: detours}\hfill
+  \navp{f}{final, U-trap: arrives in 39}
+  \caption{The navigation policy at different stages of training in simulation. Red boxes are obstacles and the green marker is the goal.}
+  \label{fig:nav}
+\end{figure}
+
+\subsection{Open Issues}
+\begin{itemize}
+  \item The RL policy does not walk: its reward pays almost as much for
+        standing still as for walking.
+  \item The MPC falls under 15\,N pushes, and the recovery step we tried
+        makes it trip on bumps.
+\end{itemize}
+
+% ===========================================================================
+\section{Deployment on the Real Robot}
+\label{sec:deploy}
+% ===========================================================================
+We have not run our walking controllers or the navigation policy on the
+robot yet. So far we have only tested two things on the real robot: the
+obstacle mask from the camera, shown in Figure~\ref{fig:realseg}, and the
+built-in rigid walk, to see its problems first-hand.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.75\linewidth, trim=0 80 0 0, clip]{real_seg_hsv.png}
+  \caption{Live obstacle mask from the robot camera. Left: the camera image. Middle: the image with obstacles marked. Right: the mask passed to the policy, red for obstacles and green for free floor.}
+  \label{fig:realseg}
+\end{figure}
+
+% ===========================================================================
+\section{Plan for the Next Phase}
+\label{sec:plan}
+% ===========================================================================
+
+\paragraph{Map.} We will make the map of the known environment: the room
+size, the obstacle positions and the dock location, which navigation and
+docking both use.
+
+\paragraph{MPC movements.} The MPC currently walks forward, backward and
+sideways. We will add the remaining moves the robot needs: turning left and
+right in place, a $180^\circ$ turn for docking, and combined walking and
+turning, so that it covers every move of the navigation policy.
+
+\paragraph{Navigation with the MPC.} Each move chosen by the navigation
+policy will be executed by the MPC as a short velocity command covering the
+same distance as the built-in clip. The combined system will then be tested in simulation on the policy's
+training layouts with bumps and pushes.
+
+\paragraph{Docking.} Following the two-stage docking of commercial
+robots\footnote{\url{https://dev.bostondynamics.com/docs/concepts/autonomy/docking};
+\url{https://patents.google.com/patent/US8749196}.}, navigation brings the
+robot about 0.5\,m in front of the dock, where it squares up to the dock face
+using the head ToF sensor. It then turns $180^\circ$ and walks backward onto
+guide rails that steer its back to the magnetic contacts, retrying if
+charging is not detected.
+
+
+% ===========================================================================
+\section{Demo Videos}
+% ===========================================================================
+The demo videos are in \code{demo\_videos.zip}, submitted together with this
+report. All of them are recorded in simulation, and \code{README.txt} in the
+archive describes each video.
+\begin{itemize}
+  \item \code{1\_built\_in\_walk}: the built-in walk on flat ground, on
+        0.5\,cm bumps and under a 10\,N push.
+  \item \code{2\_rl\_walking\_policy}: the PPO walking policy.
+  \item \code{3\_mpc\_walking}: the MPC on flat ground, on 1\,cm bumps and
+        under a 10\,N push.
+  \item \code{4\_navigation}: the navigation policy at different stages of
+        training, and the A* teacher.
+  \item \code{5\_simulation\_model}: joints of the MuJoCo model moved one at
+        a time.
+\end{itemize}
+
+\end{document}

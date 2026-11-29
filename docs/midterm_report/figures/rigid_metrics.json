@@ -1,0 +1,46 @@
+{
+  "cycles": 8,
+  "go_forward_period_s": 0.75,
+  "sequence_duration_s": 9.25,
+  "roll_sign": -1,
+  "nominal": {
+    "fell": false,
+    "fall_time_s": null,
+    "forward_m": 0.4506531834424812,
+    "duration_s": 9.335999999999787,
+    "speed_m_s": 0.04827047808938426
+  },
+  "push_survival": {
+    "0N": 1.0,
+    "4N": 1.0,
+    "8N": 0.7,
+    "10N": 0.7,
+    "12N": 0.5,
+    "15N": 0.5,
+    "20N": 0.0
+  },
+  "terrain_survival": {
+    "0cm": 1.0,
+    "0.5cm": 0.5,
+    "1cm": 0.0,
+    "1.5cm": 0.1,
+    "2cm": 0.0,
+    "3cm": 0.0
+  },
+  "terrain_forward_m": {
+    "0cm": 0.4506531834424813,
+    "0.5cm": 0.17122922932589135,
+    "1cm": -0.0796139318153847,
+    "1.5cm": -0.1789484900072524,
+    "2cm": -0.21208433935616675,
+    "3cm": -0.2244432632398956
+  },
+  "push_fail_video": {
+    "level": 10,
+    "fall_time_s": 4.143999999999766
+  },
+  "terrain_fail_video": {
+    "level": 0.005,
+    "fall_time_s": 5.821999999999581
+  }
+}
