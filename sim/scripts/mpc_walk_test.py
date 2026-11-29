@@ -46,12 +46,23 @@ plt.rcParams.update({
 
 
 class MpcSim:
-    def __init__(self, params: WalkerParams, terrain_height=0.0, seed=0, width=480, height=480):
+    def __init__(self, params: WalkerParams, terrain_height=0.0, seed=0, width=480, height=480,
+                 boxes=(), terrain_region=(-0.10, 1.20, -0.24, 0.25)):
+        """boxes: obstacles with x, y, hx, hy (metres), added as 0.3 m tall walls named obs_k.
+        terrain_region: (x0, x1, y0, y1) covered by random bump tiles when terrain_height > 0."""
         spec = mujoco.MjSpec.from_file(str(SCENE))
         rng = np.random.default_rng(seed)
+        for k, b in enumerate(boxes):
+            g = spec.worldbody.add_geom()
+            g.name = f"obs_{k}"
+            g.type = mujoco.mjtGeom.mjGEOM_BOX
+            g.size = [b.hx, b.hy, 0.15]
+            g.pos = [b.x, b.y, 0.15]
+            g.rgba = [0.85, 0.3, 0.25, 1]
         if terrain_height > 0:
-            for x in np.arange(-0.10, 1.20, 0.06):
-                for y in np.arange(-0.24, 0.25, 0.06):
+            x0, x1, y0, y1 = terrain_region
+            for x in np.arange(x0, x1, 0.06):
+                for y in np.arange(y0, y1, 0.06):
                     h = rng.uniform(0.0, terrain_height)
                     g = spec.worldbody.add_geom()
                     g.type = mujoco.mjtGeom.mjGEOM_BOX
@@ -67,9 +78,10 @@ class MpcSim:
         self.gyro_adr = self.model.sensor_adr[mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_SENSOR, "imu_gyroscope")]
         self.width, self.height, self.renderer = width, height, None
 
-    def reset(self, walker: MpcWalker):
+    def reset(self, walker: MpcWalker, start_xy=(0.0, 0.0)):
         m, d = self.model, self.data
         mujoco.mj_resetDataKeyframe(m, d, 0)
+        d.qpos[0:2] = start_xy
         q = walker.stand_pose()
         for a in range(m.nu):
             d.qpos[m.jnt_qposadr[m.actuator_trnid[a, 0]]] = q[a]

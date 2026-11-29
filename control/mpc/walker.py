@@ -30,8 +30,8 @@ class WalkerParams:
     pelvis_height: float = 0.245   # crouched pelvis height (m); straight legs = 0.268
     r_jerk: float = 1e-6
     stabilizer: bool = True
-    k_tilt: float = 1.0            # ankle/hip correction per rad of body tilt
-    k_rate: float = 0.05           # ... per rad/s of body rate
+    k_tilt: float = 0.5            # ankle/hip correction per rad of body tilt
+    k_rate: float = 0.15           # ... per rad/s of body rate
     max_correction: float = 0.25   # rad
     pitch_sign: float = 1.0        # joint direction of the correction (set from tests)
     roll_sign: float = 1.0

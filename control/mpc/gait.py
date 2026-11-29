@@ -25,11 +25,11 @@ class GaitParams:
     t_ss: float = 0.32          # single support (s)
     t_ds: float = 0.08          # double support (s)
     t_stand: float = 0.6        # initial stand before the first step (s)
-    foot_y: float = 0.033       # lateral foot-body offset from the body centre line (m)
+    foot_y: float = 0.04        # lateral foot-body offset from the body centre line (m); hips are at 0.033
     step_height: float = 0.018  # swing foot clearance (m)
     max_step_x: float = 0.06    # per-step limits (m)
     max_step_y: float = 0.02
-    min_width: float = 0.055    # minimum lateral distance between the feet (m)
+    min_width: float = 0.07     # minimum lateral distance between the feet (m)
     zmp_offset_y: float = 0.006  # ZMP target, outward from the foot-body origin (m)
     zmp_offset_x: float = 0.0015
 

@@ -35,13 +35,14 @@ def main() -> None:
     parser.add_argument("--resume", type=Path, default=None, help="checkpoint .zip to resume training from")
     parser.add_argument("--run-name", type=str, default=None, help="override run_name from the config")
     parser.add_argument("--device", default="auto", help="PyTorch device, e.g. cpu, cuda, or auto (default: auto)")
+    parser.add_argument("--runs-dir", type=Path, default=REPO_ROOT / "runs", help="parent dir for run outputs (default: runs/)")
     args = parser.parse_args()
 
     cfg = load_config(args.config)
     if args.run_name:
         cfg.run_name = args.run_name
 
-    run_dir = REPO_ROOT / "runs" / cfg.run_name
+    run_dir = args.runs_dir / cfg.run_name
     run_dir.mkdir(parents=True, exist_ok=True)
     config_path = run_dir / "config.yaml"
     with open(config_path, "w") as f:
@@ -49,7 +50,7 @@ def main() -> None:
     print(f"Training configuration saved to {config_path}")
     print(yaml.safe_dump(asdict(cfg), sort_keys=False), end="")
 
-    final_path = train(cfg, runs_dir=REPO_ROOT / "runs", resume_from=args.resume, device=args.device)
+    final_path = train(cfg, runs_dir=args.runs_dir, resume_from=args.resume, device=args.device)
     print(f"Saved final model to {final_path}")
 
 

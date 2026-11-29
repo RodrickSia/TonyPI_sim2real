@@ -11,3 +11,6 @@ wheels/
 
 # PPO training outputs (checkpoints, tensorboard logs, monitor CSVs)
 runs/
+
+# runs written outside Docker when runs/ is root-owned
+runs_local/
